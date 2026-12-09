@@ -193,7 +193,11 @@ class HabitState:
 class AppSettings:
     """Application-level settings."""
 
-    admin_pin: str = "1234"
+    # Salted hash of the admin PIN (admin_auth.hash_pin). Never the PIN itself,
+    # and never sent to the panel. Empty until the store seeds it on load.
+    admin_pin_hash: str = ""
+    # True while the PIN is still the stock "1234", so the panel can warn.
+    pin_is_default: bool = False
     interest_rate: float = 10.0
     daily_reset_time: str = "00:00"
     compensation_day: int = 6  # Sunday (0=Monday in Python, but we use isoweekday: 7=Sunday; this uses HA convention: 6=Sunday)
@@ -211,7 +215,8 @@ class AppSettings:
 
     def to_dict(self) -> dict:
         return {
-            "admin_pin": self.admin_pin,
+            "admin_pin_hash": self.admin_pin_hash,
+            "pin_is_default": self.pin_is_default,
             "interest_rate": self.interest_rate,
             "daily_reset_time": self.daily_reset_time,
             "compensation_day": self.compensation_day,
@@ -228,7 +233,8 @@ class AppSettings:
     @classmethod
     def from_dict(cls, data: dict) -> AppSettings:
         return cls(
-            admin_pin=data.get("admin_pin", "1234"),
+            admin_pin_hash=data.get("admin_pin_hash", "") or "",
+            pin_is_default=bool(data.get("pin_is_default", False)),
             interest_rate=data.get("interest_rate", 10.0),
             daily_reset_time=data.get("daily_reset_time", "00:00"),
             compensation_day=data.get("compensation_day", 6),

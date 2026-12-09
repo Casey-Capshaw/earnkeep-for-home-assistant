@@ -4,11 +4,13 @@
 
 import React, { useRef, useState } from 'react';
 import { useStore } from '../../store';
+import { isSafeHomeUrl } from '../../homeUrl';
 import { outlineButton } from './formStyles';
 
 export const HomeUrlEditor: React.FC = () => {
   const settings = useStore((s) => s.settings);
   const updateSettings = useStore((s) => s.updateSettings);
+  const showToast = useStore((s) => s.showToast);
   const inputRef = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState(false);
 
@@ -17,6 +19,10 @@ export const HomeUrlEditor: React.FC = () => {
 
     const val = inputRef.current.value.trim();
     if (!val) return;
+    if (!isSafeHomeUrl(val)) {
+      showToast('Use a path starting with / or an http(s) URL', 'error');
+      return;
+    }
 
     await updateSettings({ home_url: val });
     setSaved(true);

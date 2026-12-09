@@ -1,14 +1,16 @@
 # EarnKeep - admin sessions
 #
-# The admin PIN never leaves the server. A correct PIN earns a short-lived
-# random token that the panel sends with every admin command; wrong guesses
-# are throttled so a 4-digit PIN can't be brute-forced through the API.
+# The admin PIN never leaves the server, and is stored only as a salted
+# PBKDF2 hash. A correct PIN earns a short-lived random token that the panel
+# sends with every admin command; wrong guesses are throttled so a 4-digit PIN
+# can't be brute-forced through the API.
 #
 # Deliberately free of Home Assistant imports so it can be unit-tested
 # without HA installed (see tests/test_admin_auth.py).
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import secrets
 import time
@@ -21,9 +23,39 @@ LOCKOUT_BASE = 30  # seconds; doubles with each further wrong PIN
 LOCKOUT_MAX = 15 * 60
 
 
-def pin_matches(entered: str, stored: str) -> bool:
-    """Constant-time PIN comparison."""
-    return hmac.compare_digest(entered.encode(), stored.encode())
+DEFAULT_PIN = "1234"  # used only when setup gave no PIN; the panel warns
+PIN_HASH_SCHEME = "pbkdf2_sha256"
+PIN_HASH_ITERATIONS = 120_000
+
+
+def hash_pin(pin: str, *, iterations: int = PIN_HASH_ITERATIONS) -> str:
+    """Hash a PIN with a fresh random salt.
+
+    Returns ``pbkdf2_sha256$<iterations>$<salt hex>$<hash hex>``.
+    """
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, iterations)
+    return f"{PIN_HASH_SCHEME}${iterations}${salt.hex()}${digest.hex()}"
+
+
+def is_pin_hash(value: object) -> bool:
+    """True if `value` looks like a hash from hash_pin()."""
+    return isinstance(value, str) and value.startswith(PIN_HASH_SCHEME + "$") and value.count("$") == 3
+
+
+def pin_matches(entered: str, stored_hash: str) -> bool:
+    """Check a PIN against a stored hash, comparing in constant time."""
+    try:
+        scheme, iterations, salt_hex, digest_hex = stored_hash.split("$")
+        if scheme != PIN_HASH_SCHEME:
+            return False
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(digest_hex)
+        rounds = int(iterations)
+    except (AttributeError, ValueError):
+        return False
+    actual = hashlib.pbkdf2_hmac("sha256", entered.encode(), salt, rounds)
+    return hmac.compare_digest(actual, expected)
 
 
 class AdminSessions:
@@ -41,11 +73,22 @@ class AdminSessions:
         """Seconds until another PIN attempt is allowed (0 = now)."""
         return max(0.0, self._locked_until - self._clock())
 
-    def attempt(self, entered: str, stored: str) -> str | None:
-        """Check a PIN. Returns a new token, or None if wrong or throttled."""
+    def attempt(self, entered: str, stored_hash: str) -> str | None:
+        """Check a PIN against its stored hash.
+
+        Returns a new token, or None if wrong or throttled.
+        """
         if self.retry_after() > 0:
             return None
-        if pin_matches(entered, stored):
+        return self.record(pin_matches(entered, stored_hash))
+
+    def record(self, correct: bool) -> str | None:
+        """Count one PIN attempt whose result is already known.
+
+        For callers that check the hash off the event loop. They must check
+        retry_after() first and serialise attempts, as attempt() does.
+        """
+        if correct:
             self._failures = 0
             self._locked_until = 0.0
             return self._issue()

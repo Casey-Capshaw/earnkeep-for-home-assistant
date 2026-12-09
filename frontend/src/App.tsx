@@ -21,6 +21,7 @@ import { DayContext, Ornate } from './components/shared/Ornate';
 import { WorldBackdrop, WorldOverlay } from './world/WorldScene';
 import { useDay } from './world/useDay';
 import { SpritesProvider } from './world/sprites/Sprites';
+import { safeHomeUrl } from './homeUrl';
 
 const DOCK_ITEMS = [
   { view: 'roles' as const, icon: '🏠', label: 'Roles' },
@@ -81,7 +82,7 @@ const App: React.FC = () => {
           <Ornate corner={40} opacity={0.9} surface="dock">
             <div className="flex items-center gap-1.5 px-2.5 py-[7px]">
               <a
-                href={settings?.home_url || '/'}
+                href={safeHomeUrl(settings?.home_url)}
                 title="Back to Dashboard"
                 className="flex min-h-11 items-center rounded-[14px] px-3.5 text-2xl leading-none text-ink-soft active:scale-90"
               >
