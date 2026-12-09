@@ -53,6 +53,8 @@ export interface HabitState {
 
 export interface AppSettings {
   admin_pin?: string; // write-only: set it via updateSettings; the server never sends it
+  /** True while the admin PIN is still the stock 1234. */
+  pin_is_default?: boolean;
   interest_rate: number;
   daily_reset_time: string;
   compensation_day: number;

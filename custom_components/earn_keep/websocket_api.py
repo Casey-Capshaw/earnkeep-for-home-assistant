@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import voluptuous as vol
@@ -10,7 +11,7 @@ import voluptuous as vol
 from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
-from .admin_auth import AdminSessions
+from .admin_auth import AdminSessions, pin_matches
 from .const import DOMAIN
 from .sprite_check import check_sprite
 
@@ -19,6 +20,11 @@ _LOGGER = logging.getLogger(__name__)
 
 def _sessions(hass: HomeAssistant) -> AdminSessions:
     return hass.data[DOMAIN].setdefault("admin_sessions", AdminSessions())
+
+
+def _pin_lock(hass: HomeAssistant) -> asyncio.Lock:
+    """One PIN check at a time, so parallel guesses can't outrun the throttle."""
+    return hass.data[DOMAIN].setdefault("admin_pin_lock", asyncio.Lock())
 
 
 def _admin_ok(hass: HomeAssistant, connection, msg) -> bool:
@@ -188,7 +194,11 @@ async def ws_update_settings(hass, connection, msg):
     if pin is not None and (not isinstance(pin, str) or not pin.strip()):
         connection.send_error(msg["id"], "invalid_request", "PIN can't be empty")
         return
-    result = await store.update_settings(msg["settings"])
+    try:
+        result = await store.update_settings(msg["settings"])
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_request", str(err))
+        return
     if pin is not None:
         _sessions(hass).revoke_others(msg.get("admin_token"))
 
@@ -372,7 +382,14 @@ async def ws_verify_pin(hass, connection, msg):
     """Check the admin PIN; a correct one returns an admin session token."""
     store = hass.data[DOMAIN]["store"]
     sessions = _sessions(hass)
-    token = sessions.attempt(msg["pin"], store.admin_pin)
+    token = None
+    async with _pin_lock(hass):
+        if sessions.retry_after() <= 0:
+            # PBKDF2 is deliberately slow: keep it off the event loop.
+            correct = await hass.async_add_executor_job(
+                pin_matches, msg["pin"], store.admin_pin_hash
+            )
+            token = sessions.record(correct)
     connection.send_result(
         msg["id"],
         {"valid": token is not None, "token": token, "retry_after": round(sessions.retry_after())},
@@ -398,6 +415,7 @@ def ws_lock_admin(hass, connection, msg):
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "earn_keep/add_announcement",
+        vol.Optional("admin_token"): str,
         vol.Required("name"): str,
         vol.Optional("enabled", default=True): bool,
         vol.Optional("time", default="20:30"): str,
@@ -412,6 +430,8 @@ def ws_lock_admin(hass, connection, msg):
 @websocket_api.async_response
 async def ws_add_announcement(hass, connection, msg):
     """Add a new announcement event."""
+    if not _admin_ok(hass, connection, msg):
+        return
     store = hass.data[DOMAIN]["store"]
     data = {k: msg[k] for k in ("name", "enabled", "time", "time_of_day_filter",
                                   "opening", "closing", "all_done", "voice",
@@ -429,6 +449,7 @@ async def ws_add_announcement(hass, connection, msg):
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "earn_keep/update_announcement",
+        vol.Optional("admin_token"): str,
         vol.Required("announcement_id"): str,
         vol.Required("updates"): dict,
     }
@@ -436,6 +457,8 @@ async def ws_add_announcement(hass, connection, msg):
 @websocket_api.async_response
 async def ws_update_announcement(hass, connection, msg):
     """Update an existing announcement event."""
+    if not _admin_ok(hass, connection, msg):
+        return
     store = hass.data[DOMAIN]["store"]
     try:
         result = await store.update_announcement(msg["announcement_id"], msg["updates"])
@@ -453,12 +476,15 @@ async def ws_update_announcement(hass, connection, msg):
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "earn_keep/delete_announcement",
+        vol.Optional("admin_token"): str,
         vol.Required("announcement_id"): str,
     }
 )
 @websocket_api.async_response
 async def ws_delete_announcement(hass, connection, msg):
     """Delete an announcement event."""
+    if not _admin_ok(hass, connection, msg):
+        return
     store = hass.data[DOMAIN]["store"]
     await store.delete_announcement(msg["announcement_id"])
 
@@ -473,12 +499,15 @@ async def ws_delete_announcement(hass, connection, msg):
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "earn_keep/test_announcement",
+        vol.Optional("admin_token"): str,
         vol.Required("announcement_id"): str,
     }
 )
 @websocket_api.async_response
 async def ws_test_announcement(hass, connection, msg):
     """Test an announcement event immediately."""
+    if not _admin_ok(hass, connection, msg):
+        return
     from .announcer import async_run_announcement
 
     store = hass.data[DOMAIN]["store"]

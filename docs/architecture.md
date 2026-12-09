@@ -20,7 +20,7 @@ external service.
 | `models.py` | Dataclasses: `FamilyMember`, `Accountability`, `HabitState`, `Transaction`, `Badge`, `AppSettings`, `AnnouncementEvent`. Each has `to_dict` / `from_dict`. |
 | `store.py` | All reads and writes. Wraps HA's `Store` helper; the data lives in `.storage/earn_keep.data` as JSON. |
 | `websocket_api.py` | The `earn_keep/*` commands the panel uses (`get_data`, `toggle_habit`, `add_transaction`, family, accountability, settings and announcement CRUD, `verify_pin`, `lock_admin`). |
-| `admin_auth.py` | The admin PIN never leaves the server. A correct PIN earns a short-lived token that admin commands must carry; wrong guesses are throttled. HA admin users pass without a PIN. |
+| `admin_auth.py` | The admin PIN never leaves the server and is stored only as a salted PBKDF2 hash (seeded from the setup PIN). A correct PIN earns a short-lived token that admin commands must carry; wrong guesses are throttled. HA admin users pass without a PIN. |
 | `scheduler.py` | Daily reset and streaks, weekly compensation, monthly interest, scheduled announcements. Times follow the HA time zone. |
 | `sensor.py` | Per-member `Bank Balance` and `Tasks Remaining Today` sensors, created and removed as members change. |
 | `announcer.py`, `kiosk.py` | Spoken reminders through HA TTS, and audio/sound playback on an optional Fully Kiosk tablet. |

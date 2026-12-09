@@ -74,7 +74,10 @@ const SettingsTab: React.FC = () => {
       >
         <InterestRateEditor />
       </SettingsRow>
-      <SettingsRow title="Admin PIN" sub="Protects this back office">
+      <SettingsRow
+        title="Admin PIN"
+        sub={settings?.pin_is_default ? 'Still the default 1234. Change it now' : 'Protects this back office'}
+      >
         <span className="font-ledger text-[22px] font-bold tracking-[4px] text-cloud-dim">
           ••••
         </span>

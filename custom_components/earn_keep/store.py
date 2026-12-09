@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
+from .admin_auth import DEFAULT_PIN, hash_pin, is_pin_hash
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 from .models import (
     Accountability,
@@ -98,11 +99,25 @@ DEFAULT_ACCOUNTABILITIES = [
 ]
 
 
+# The dock's home link: a same-site path ("/lovelace/0", not "//host") or an
+# http(s) URL. Anything else (javascript:, data:, backslash tricks) is refused.
+# frontend/src/homeUrl.ts holds the same rule.
+_HOME_URL_RE = re.compile(r"/(?![/\\])[^\s\\]*|https?://[^\s\\/]+[^\s\\]*", re.IGNORECASE)
+
+
+def is_safe_home_url(value: object) -> bool:
+    """True if `value` is an allowed target for the dock's home link."""
+    return isinstance(value, str) and _HOME_URL_RE.fullmatch(value) is not None
+
+
 class EarnKeepStore:
     """Manages persistent storage for EarnKeep."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, entry_pin: str | None = None) -> None:
+        """`entry_pin` is the PIN chosen in the config flow. It seeds the
+        stored PIN hash only when storage doesn't have one yet."""
         self._hass = hass
+        self._entry_pin = entry_pin
         self._store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._family: list[FamilyMember] = []
         self._accountabilities: list[Accountability] = []
@@ -133,6 +148,7 @@ class EarnKeepStore:
             self._transactions = []
             self._daily_habits = []
             self._settings = AppSettings()
+            self._seed_pin(None)
             await self.async_save()
             return False
 
@@ -151,7 +167,13 @@ class EarnKeepStore:
         self._announcements = [
             AnnouncementEvent.from_dict(a) for a in data.get("announcements", [])
         ]
-        self._settings = AppSettings.from_dict(data.get("settings", {}))
+        settings_data = data.get("settings", {}) or {}
+        self._settings = AppSettings.from_dict(settings_data)
+        if not is_pin_hash(self._settings.admin_pin_hash):
+            # Older files: a plaintext "admin_pin", or (since the PIN was
+            # once dropped on save) no PIN at all. Hash and persist it.
+            self._seed_pin(settings_data.get("admin_pin"))
+            await self.async_save()
 
         # Fallback to defaults if no family loaded
         if not self._family:
@@ -161,15 +183,35 @@ class EarnKeepStore:
 
         return True
 
+    def _seed_pin(self, legacy_pin: object) -> None:
+        """Set the PIN hash when storage has none.
+
+        First match wins: a legacy plaintext PIN from the stored file, the
+        config-flow PIN, then the stock default (flagged so the panel warns).
+        """
+        for candidate in (legacy_pin, self._entry_pin):
+            if isinstance(candidate, str) and candidate.strip():
+                self._set_pin(candidate)
+                return
+        _LOGGER.warning("EarnKeep has no admin PIN set; using the default. Change it in Admin > Settings")
+        self._set_pin(DEFAULT_PIN)
+
+    def _set_pin(self, pin: str) -> None:
+        self._settings.admin_pin_hash = hash_pin(pin)
+        self._settings.pin_is_default = pin == DEFAULT_PIN
+
     async def async_save(self) -> None:
-        """Persist current data to storage."""
+        """Persist current data to storage.
+
+        Settings are saved whole, including the PIN hash (never the PIN).
+        """
         data = {
             "family": [m.to_dict() for m in self._family],
             "accountabilities": [a.to_dict() for a in self._accountabilities],
             "transactions": [t.to_dict() for t in self._transactions],
             "daily_habits": [h.to_dict() for h in self._daily_habits],
             "announcements": [a.to_dict() for a in self._announcements],
-            "settings": self.public_settings(),
+            "settings": self._settings.to_dict(),
         }
         await self._store.async_save(data)
         async_dispatcher_send(self._hass, f"{DOMAIN}_data_updated")
@@ -329,9 +371,24 @@ class EarnKeepStore:
         raise ValueError(f"Transaction {transaction_id} not found")
 
     async def update_settings(self, updates: dict) -> dict:
-        """Update application settings."""
+        """Update application settings.
+
+        Raises ValueError, before changing anything, if a value is refused.
+        """
+        if "home_url" in updates:
+            home_url = updates["home_url"]
+            if isinstance(home_url, str):
+                home_url = home_url.strip()
+            if not is_safe_home_url(home_url):
+                raise ValueError(
+                    "Home URL must be a path starting with / or an http(s) URL"
+                )
+            updates = {**updates, "home_url": home_url}
         if "admin_pin" in updates:
-            self._settings.admin_pin = updates["admin_pin"]
+            pin = updates["admin_pin"]
+            if not isinstance(pin, str) or not pin.strip():
+                raise ValueError("PIN can't be empty")
+            self._set_pin(pin)
         if "interest_rate" in updates:
             self._settings.interest_rate = updates["interest_rate"]
         if "daily_reset_time" in updates:
@@ -510,14 +567,14 @@ class EarnKeepStore:
         await self.async_save()
 
     @property
-    def admin_pin(self) -> str:
-        """The stored PIN. Server-side only: never sent to the panel."""
-        return self._settings.admin_pin
+    def admin_pin_hash(self) -> str:
+        """The stored PIN hash. Server-side only: never sent to the panel."""
+        return self._settings.admin_pin_hash
 
     def public_settings(self) -> dict:
-        """Settings as the panel sees them: everything except the PIN."""
+        """Settings as the panel sees them: everything except the PIN hash."""
         data = self._settings.to_dict()
-        data.pop("admin_pin", None)
+        data.pop("admin_pin_hash", None)
         return data
 
     def _evaluate_streaks(self) -> None:

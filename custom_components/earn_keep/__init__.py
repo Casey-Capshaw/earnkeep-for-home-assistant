@@ -47,8 +47,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
 
     # Initialize the data store
-    store = EarnKeepStore(hass)
+    store = EarnKeepStore(hass, entry_pin=entry.data.get("admin_pin"))
     had_existing_data = await store.async_load()
+
+    # The setup PIN has now been hashed into storage (or storage already had
+    # one); don't leave a plaintext copy in the config entry.
+    if "admin_pin" in entry.data:
+        hass.config_entries.async_update_entry(
+            entry, data={k: v for k, v in entry.data.items() if k != "admin_pin"}
+        )
 
     # Auto-set timezone from HA config if still at the default
     data = store.get_data()
