@@ -108,6 +108,8 @@ unless you add them to EarnKeep's stored data yourself.
 | The bottom of the screen is blank or cut off | Note the tablet's screen size and Fully Kiosk's viewport setting and open an issue. EarnKeep is checked at 1280 × 800 and 1920 × 1200. |
 
 For developers: `scripts/verify-device.sh` takes a screenshot from the
-tablet through Fully Kiosk, and `FK_REFRESH=1 scripts/deploy.sh` clears the
-tablet's cache and reloads it after a deploy. Both read the tablet's address
-from `.env` (see `.env.example`).
+tablet through Fully Kiosk and reads the tablet's address from `.env` (see
+`.env.example`). `FK_REFRESH=1 scripts/deploy.sh` reloads the tablet after a
+deploy: through Home Assistant's Fully Kiosk integration when it is set up
+(any tablet showing EarnKeep reloads that page), otherwise through Fully
+Kiosk's remote admin at the address in `.env`.
