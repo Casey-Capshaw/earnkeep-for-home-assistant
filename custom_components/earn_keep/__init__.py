@@ -29,7 +29,7 @@ PANEL_URL_PATH = "earn-keep"
 
 
 def _bundle_cache_buster(path: str) -> str:
-    """Content hash of the frontend bundle, used as the js_url ?v= param.
+    """Content hash of the frontend bundle, used as the module_url ?v= param.
 
     Derived from the file itself so the URL changes exactly when the bundle
     changes — a hand-maintained version constant here once went stale and the
@@ -131,7 +131,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     "name": "earn-keep-panel",
                     "embed_iframe": False,
                     "trust_external": False,
-                    "js_url": f"/earn_keep_frontend/earn-keep-panel.js?v={bundle_version}",
+                    # module_url, not js_url: HA loads a js_url as a classic
+                    # <script>, which makes every top-level binding of the
+                    # flat bundle (React's internals included) a window
+                    # global. A second load under a new ?v= (after a reload
+                    # or restart, in a tab that stays open) then overwrote
+                    # the running copy's React mid-render: "Cannot read
+                    # properties of null (reading 'useContext')". As a module
+                    # each load keeps its own scope.
+                    "module_url": f"/earn_keep_frontend/earn-keep-panel.js?v={bundle_version}",
                 }
             },
             require_admin=False,
@@ -153,7 +161,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Remove the panel so a reload re-registers it with the current bundle
     # hash; without this the ValueError guard in setup would silently keep
-    # the stale js_url.
+    # the stale module_url.
     async_remove_panel(hass, PANEL_URL_PATH)
 
     hass.data.pop(DOMAIN, None)
