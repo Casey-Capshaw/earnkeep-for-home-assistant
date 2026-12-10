@@ -38,9 +38,6 @@ if [ -n "${HA_TOKEN:-}" ]; then
 fi
 HA_URL="${EARNKEEP_HA_URL:-}"
 HA_URL="${HA_URL%/}"
-if [ "${FK_REFRESH:-0}" = "1" ]; then
-  FK_ADDR="$(earnkeep_fk_host)" || exit 1
-fi
 # STAGE and PREV must live OUTSIDE custom_components/ — HA's loader scans
 # that whole directory and a stray earn_keep.prev dir inside it broke the
 # integration's own import on 2026-07-10 (ModuleNotFoundError: no module
@@ -103,14 +100,54 @@ else
   echo "Reload manually: Settings → Devices & Services → EarnKeep → Reload"
 fi
 
-# 7. Optional: refresh the kitchen tablet so it picks up the new panel now
-#    rather than at its next natural reload. Set FK_REFRESH=1 to enable.
+# 7. Optional: refresh the tablet so it picks up the new panel now rather
+#    than at its next natural reload. Set FK_REFRESH=1 to enable.
+#    First choice: Home Assistant's Fully Kiosk integration. Every Fully Kiosk
+#    device whose current page is the EarnKeep panel reloads that same page,
+#    so it needs no settings and never moves a tablet that shows something
+#    else. Fallback: Fully Kiosk's own remote-admin API (EARNKEEP_TABLET_HOST),
+#    which only works from the tablet's network.
+refresh_tablets_via_ha() {
+  [ -n "${HA_TOKEN:-}" ] || return 1
+  local template pages device page n=0
+  # One "device_id|current page" line per Fully Kiosk device in HA.
+  template='{% for d in integration_entities("fully_kiosk") | map("device_id") | reject("none") | unique %}{% for e in device_entities(d) if e.endswith("_current_page") %}{{ d }}|{{ states(e) }}
+{% endfor %}{% endfor %}'
+  pages=$(python3 -c 'import json,sys; print(json.dumps({"template": sys.argv[1]}))' "$template" \
+    | curl -sf -X POST -H "Authorization: Bearer $HA_TOKEN" \
+        -H "Content-Type: application/json" -d @- "$HA_URL/api/template") || return 1
+  [ -n "$pages" ] || return 1
+  while IFS='|' read -r device page; do
+    case "$page" in
+      */earn-keep|*/earn-keep\?*|*/earn-keep/*) ;;
+      *) continue ;;
+    esac
+    python3 -c 'import json,sys; print(json.dumps({"device_id": sys.argv[1], "url": sys.argv[2]}))' "$device" "$page" \
+      | curl -sf -X POST -H "Authorization: Bearer $HA_TOKEN" \
+          -H "Content-Type: application/json" -d @- \
+          "$HA_URL/api/services/fully_kiosk/load_url" > /dev/null || return 1
+    n=$((n + 1))
+  done <<< "$pages"
+  if [ "$n" -gt 0 ]; then
+    echo "Reloaded EarnKeep on $n Fully Kiosk tablet(s) through Home Assistant"
+  else
+    echo "No Fully Kiosk tablet is showing EarnKeep; nothing to reload"
+  fi
+}
+
+refresh_tablet_via_fk_api() {
+  local addr password
+  addr="$(earnkeep_fk_host)" || return 1
+  password="$(earnkeep_fk_password)"
+  curl -sf "http://$addr/?cmd=clearCache&password=$password" > /dev/null \
+    && curl -sf "http://$addr/?cmd=loadStartURL&password=$password" > /dev/null \
+    && echo "Tablet cache cleared + start URL reloaded (Fully Kiosk remote admin)"
+}
+
 if [ "${FK_REFRESH:-0}" = "1" ]; then
-  FK_PASSWORD="$(earnkeep_fk_password)"
-  curl -sf "http://$FK_ADDR/?cmd=clearCache&password=$FK_PASSWORD" > /dev/null \
-    && curl -sf "http://$FK_ADDR/?cmd=loadStartURL&password=$FK_PASSWORD" > /dev/null \
-    && echo "Tablet cache cleared + start URL reloaded" \
-    || echo "WARNING: tablet refresh failed (FK admin API unreachable?) — it will pick up the new bundle on its next reload"
+  refresh_tablets_via_ha \
+    || refresh_tablet_via_fk_api \
+    || echo "WARNING: tablet refresh failed (no Fully Kiosk integration in HA, and FK remote admin unreachable) — it will pick up the new bundle on its next reload"
 fi
 
 echo "=== Deploy complete ==="
