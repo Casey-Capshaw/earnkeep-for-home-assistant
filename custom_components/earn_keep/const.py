@@ -7,7 +7,7 @@ STORAGE_VERSION = 1
 DAILY_STATE_KEY = "earn_keep.daily_state"
 # NOTE: the integration version lives ONLY in manifest.json. A second VERSION
 # constant here once drove the panel's cache-busting URL, drifted out of sync,
-# and caused days of stale-bundle confusion — the js_url ?v= param is now a
+# and caused days of stale-bundle confusion — the module_url ?v= param is now a
 # content hash of the bundle itself (see __init__.py).
 
 TIME_OF_DAY_FILTERS = ["morning", "evening", "all"]
