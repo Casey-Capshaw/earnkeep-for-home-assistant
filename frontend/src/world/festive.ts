@@ -125,11 +125,11 @@ export function specialFor(d: Date, birthdays: Birthday[]): Special | null {
   if (m0 === 9 && day >= 24) return { kind: 'halloween', banner: day === 31 ? 'Happy Halloween!' : `${31 - day} ${31 - day === 1 ? 'sleep' : 'sleeps'} until Halloween!`, colors: ['#F28A2E', '#8E5CC9', '#FFD36E', '#2B2A3A'], intensity: day === 31 ? 'full' : 'lead-up' };
   const tg = nthWeekday(y, 10, 4, 4);
   if (m0 === 10 && day >= tg - 1 && day <= tg) return { kind: 'thanksgiving', banner: day === tg ? 'Happy Thanksgiving!' : 'Thanksgiving is tomorrow!', colors: ['#E8893A', '#C9533F', '#F0B44C', '#7A8F3A'], intensity: day === tg ? 'full' : 'lead-up' };
-  if (m0 === 11 && day >= 1 && day <= 26) {
+  if (m0 === 11 && day <= 25) {
     const full = day === 24 || day === 25;
     return { kind: 'christmas', banner: day === 25 ? 'Merry Christmas!' : day === 24 ? "It's Christmas Eve!" : `${25 - day} sleeps until Christmas!`, colors: ['#E0474C', '#2E9C5A', '#FFD36E', '#FFFFFF', '#5AA8E8'], intensity: full ? 'full' : 'lead-up' };
   }
-  if (is(11, 31)) return { kind: 'new-years-eve', banner: "Happy New Year's Eve!", colors: ['#FFD36E', '#FFFFFF', '#B58BE8', '#7CC4F0'], intensity: 'full' };
+  if (m0 === 11) return { kind: 'new-years-eve', banner: day === 31 ? "Happy New Year's Eve!" : `${31 - day} ${31 - day === 1 ? 'sleep' : 'sleeps'} until New Year's Eve!`, colors: ['#FFD36E', '#FFFFFF', '#B58BE8', '#7CC4F0'], intensity: day === 31 ? 'full' : 'lead-up' };
   return null;
 }
 
